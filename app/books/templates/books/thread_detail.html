@@ -1,0 +1,180 @@
+{% extends 'base.html' %}
+
+{% block content %}
+<div class="container my-5">
+  {% if thread.cover_img %}
+  <div class="mb-3" style="width: 100%;">
+    <img src="{{ thread.cover_img.url }}" alt="Thread Cover Image" class="img-fluid">
+  </div>
+  {% endif %}
+
+  <div class="d-flex flex-row justify-content-between align-items-between">
+    <h1 class="mb-3">{{ thread.title }}</h1>
+    <div>
+      {% if thread.user == user %}
+        <a href="{% url 'books:thread_update' book.pk thread.pk %}" class="btn btn-secondary">수정</a>
+        <form action="{% url 'books:thread_delete' book.pk thread.pk %}" method="POST" class="d-inline ms-2">
+          {% csrf_token %}
+          <input type="submit" value="삭제" class="btn btn-danger">
+        </form>
+      {% endif %}
+    </div>
+  </div>
+  
+  <div class="mb-2">
+    <strong>도서:</strong> <a href="{% url 'books:detail' book.pk %}">{{ book.title }}</a>
+    <strong class="ms-2">작성자:</strong> <a href="{% url 'accounts:profile' thread.user.username %}">{{ thread.user.username }}</a>
+    <strong class="ms-2">독서일:</strong> {{ thread.reading_date }}
+  </div>
+  
+  <div class="mb-3">
+    <p>{{ thread.content }}</p>
+  </div>
+  
+  <div class="d-flex flex-row justify-content-start align-items-center gap-4">
+    <!-- F1002 좋아요 -->
+    <form id="like-form" data-like-url="{% url 'books:likes' book.pk thread.pk %}" class="d-flex align-items-center gap-2">
+      {% csrf_token %}
+      <i class = "bi bi-heart-fill"></i>
+      <span><span id = "likes-count"> {{ thread.likes.count }}</span> 좋아요</span>
+      <button type="submit" id="like-btn" class="btn btn-sm btn-success">
+        {% if user in thread.likes.all %}좋아요 취소{% else %}좋아요{% endif %}
+      </button>
+    </form>
+  </div>
+  <hr>
+  
+  <!-- 쓰레드 댓글 출력 섹션 -->
+  <h3>댓글</h3>
+  <div class="mb-3" id="comment-list">
+    {% for comment in thread.comments.all %}
+      <div id="comment-{{ comment.pk }}" class="d-flex flex-row align-items-baseline gap-2">
+        <p>{{ comment.content }}</p>
+        <small ><a href="{% url 'accounts:profile' comment.user.username %}"> ({{ comment.user.username }})</a></small>
+        {% if comment.user == user %}
+          <button class="delete-comment-btn " data-comment-id="{{ comment.pk }}"
+                  data-delete-url="{% url 'books:delete_comment' book.pk comment.pk %}">삭제</button>
+        {% endif %}
+      </div>
+    {% empty %}
+      <p id="no-comments">작성된 댓글이 없습니다.</p>
+    {% endfor %}
+  </div>
+
+  <!-- 댓글 작성 폼 -->
+  <h4>댓글 작성</h4>
+  <form id="comment-form" method="POST" action="{% url 'books:create_comment' book.pk thread.pk %}">
+    {% csrf_token %}
+    {{ comment_form.content }}
+    <input type="submit" value="전송">
+  </form>
+  
+  <hr>
+  
+  <a href="{% url 'books:detail' thread.book.pk %}" class="btn btn-secondary">BACK</a>
+</div>
+{% endblock content %}
+
+{% block script %}
+<script src="https://cdn.jsdelivr.net/npm/axios/dist/axios.min.js"></script>
+<script>
+  const likeForm = document.querySelector('#like-form')
+  const likeCsrf = likeForm.querySelector('[name=csrfmiddlewaretoken]').value
+  likeForm.addEventListener('submit', function (event) {
+    event.preventDefault()
+
+    axios({
+      method: 'post',
+      url: likeForm.dataset.likeUrl,
+      headers: { 'X-CSRFToken': likeCsrf},
+    })
+    .then((response) => {
+      const data = response.data
+      document.querySelector('#like-btn').textContent = 
+        data.is_liked ? '좋아요 취소':'좋아요'
+      document.querySelector('#likes-count').textContent = data.likes_count
+    })
+    .catch((error) => {
+      console.log(error)
+      if (error.response && error.response.status === 401) {
+        window.location.href = "{% url 'accounts:login' %}"
+      }
+    })
+  })
+
+  const commentForm = document.querySelector('#comment-form')
+  const commentList = document.querySelector('#comment-list')
+  const commentCsrf = commentForm.querySelector('[name=csrfmiddlewaretoken]').value
+
+  // 댓글 작성
+  commentForm.addEventListener('submit', function (event) {
+    event.preventDefault()
+
+    axios({
+      method: 'post',
+      url: commentForm.action,
+      headers: { 'X-CSRFToken': commentCsrf },
+      data: new FormData(commentForm),
+    })
+    .then((response) => {
+      const data = response.data
+
+      const noComments = document.querySelector('#no-comments')
+      if (noComments) noComments.remove()
+
+      const wrapper = document.createElement('div')
+      wrapper.id = `comment-${data.comment_id}`
+      wrapper.className = 'd-flex flex-row align-items-baseline gap-2'
+
+      const p = document.createElement('p')
+      p.textContent = data.content
+
+      const small = document.createElement('small')
+      const a = document.createElement('a')
+      a.href = data.profile_url
+      a.textContent = ` (${data.username})`
+      small.appendChild(a)
+
+      const btn = document.createElement('button')
+      btn.className = 'delete-comment-btn'
+      btn.dataset.commentId = data.comment_id
+      btn.dataset.deleteUrl = data.delete_url
+      btn.textContent = '삭제'
+
+      wrapper.append(p, small, btn)
+      commentList.appendChild(wrapper)
+      commentForm.reset()
+    })
+    .catch((error) => {
+      console.log(error)
+      if (error.response && error.response.status === 401) {
+        window.location.href = "{% url 'accounts:login' %}"
+      }
+    })
+  })
+
+  // 댓글 삭제 
+  commentList.addEventListener('click', function (event) {
+    const btn = event.target.closest('.delete-comment-btn')
+    if (!btn) return
+
+    axios({
+      method: 'post',
+      url: btn.dataset.deleteUrl,
+      headers: { 'X-CSRFToken': commentCsrf },
+    })
+    .then((response) => {
+      document.querySelector(`#comment-${response.data.comment_id}`).remove()
+
+      if (!commentList.querySelector('[id^="comment-"]')) {
+        const empty = document.createElement('p')
+        empty.id = 'no-comments'
+        empty.textContent = '작성된 댓글이 없습니다.'
+        commentList.appendChild(empty)
+      }
+    })
+    .catch((error) => console.log(error))
+  })
+</script>
+{% endblock script %}
+
